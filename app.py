@@ -63,8 +63,10 @@ SCHEMA_VERSION = 33
 
 # Bump APP_VERSION (and add a CHANGELOG line) with every change you ship. When a database is opened by a
 # different version than last time, or needs a schema upgrade, it is backed up first (see Store.open).
-APP_VERSION = "1.67.2"
+APP_VERSION = "1.67.3"
 CHANGELOG = [  # newest first: (version, what changed)
+    ("1.67.3", "Demo mode's sample suppliers have plainly made-up names (Example Peptides, Sample Bio, Mock Labs…), so "
+               "screenshots don't look like real vendors. The README shows screenshots from demo mode."),
     ("1.67.2", "A source button's ⋯ menu near the right edge of the compound form opens further left, so it is no "
                "longer cut off (with a sideways scrollbar) at the edge of the form."),
     ("1.67.1", "A source button's ⋯ menu has a Close button next to Delete, and also closes on a click elsewhere or "
@@ -2242,8 +2244,9 @@ class Seeds:
 # python app.py --demo: for showing the app to someone. A new temporary database is filled with random orders,
 # inventory, protocols, doses, metrics and suppliers; compounds are the starter ones (library/seed.json).
 
-DEMO_SOURCES = [("Northwind Peptides", "🧪"), ("Bluefin Bio", "🐟"), ("Summit Research Labs", "⛰️"),
-                ("Harbor Compounds", "⚓"), ("Cedar Peptide Co.", "🌲"), ("Lumen Labs", "💡")]
+# made-up names, clearly not real vendors (demo mode is used for screenshots)
+DEMO_SOURCES = [("Example Peptides", "🧪"), ("Sample Bio", "🐟"), ("Demo Research Labs", "⛰️"),
+                ("Placeholder Compounds", "⚓"), ("Fictional Peptide Co.", "🌲"), ("Mock Labs", "💡")]
 # preferred demo compounds: name -> (vial strengths in mg, dose, dose unit, frequency, interval days)
 DEMO_REGIMENS = {
     "Semaglutide": ([5, 10], 0.5, "mg", "weekly", 7), "Tirzepatide": ([10, 15, 30], 5, "mg", "weekly", 7),

@@ -28,6 +28,14 @@ everything in one SQLite file you choose, and needs only Python.
 - **Backups and safety:** automatic backups before upgrades, a demo mode with throwaway data, and optional access
   from your phone on your home network through a private link.
 
+![The Dashboard: today's schedule, injection sites, deals ending soon and spending](docs/screenshots/dashboard.png)
+
+| A compound page | Future Buys | Price history |
+|---|---|---|
+| ![A starter compound's page with its quick reference](docs/screenshots/compound.png) | ![Future Buys: deal cards with their items and days left](docs/screenshots/future-buys.png) | ![Price history: what was paid, by source, per mg](docs/screenshots/price-history.png) |
+
+*Screenshots from demo mode: the suppliers, orders and deals are made-up sample data.*
+
 ## Install and run
 
 You need **Python 3.10 or newer**. Nothing else is installed: the app uses only Python's standard library and plain
