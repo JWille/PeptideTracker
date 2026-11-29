@@ -59,12 +59,21 @@ LEGACY_LIBRARY_FILE = LIBRARY_DIR / "compounds.json"
 SEED_FILE = LIBRARY_DIR / "seed.json"
 # pictures uploaded for compounds; kept out of git. Pictures shipped with the app can sit in library/images.
 IMAGE_DIR = Path(__file__).resolve().parent / "images"
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 
 # Bump APP_VERSION (and add a CHANGELOG line) with every change you ship. When a database is opened by a
 # different version than last time, or needs a schema upgrade, it is backed up first (see Store.open).
-APP_VERSION = "1.67.3"
+APP_VERSION = "1.68.1"
 CHANGELOG = [  # newest first: (version, what changed)
+    ("1.68.1", "The README is a tour of every tab with screenshots and explains how the app works; the full reference "
+               "moved to docs/guide.md. Demo protocols carry a route."),
+    ("1.68.0", "Journal: a new tab with a day-by-day diary of your doses and notes. Record dose asks for the route and "
+               "where it went to match it (an injection site on the body map with when each was last used, a "
+               "nostril, an application area, with food or fasted), and how it went (1-5), effects and side "
+               "effects. Add note keeps anything else: mood, sleep, energy, a symptom. The Dashboard's Dose diary "
+               "card (today and the last few entries, Record dose) replaces the Injection sites and Recent doses "
+               "cards; the injection-site map is in the Journal. Doses recorded before get their route from their "
+               "protocol or compound."),
     ("1.67.3", "Demo mode's sample suppliers have plainly made-up names (Example Peptides, Sample Bio, Mock Labs…), so "
                "screenshots don't look like real vendors. The README shows screenshots from demo mode."),
     ("1.67.2", "A source button's ⋯ menu near the right edge of the compound form opens further left, so it is no "
@@ -500,6 +509,16 @@ CREATE TABLE IF NOT EXISTS future_buy_items (
     mark TEXT NOT NULL DEFAULT 'interested'
 );
 CREATE INDEX IF NOT EXISTS idx_future_buy_items_buy ON future_buy_items(buy_id);
+-- Journal notes (schema 34): dated entries that aren't a dose: mood, sleep, energy, a symptom or side effect, anything.
+CREATE TABLE IF NOT EXISTS journal_notes (
+    id INTEGER PRIMARY KEY,
+    noted_at TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',  -- NOTE_KINDS
+    compound TEXT,                      -- optional: the compound it is about
+    rating INTEGER,                     -- optional 1-5
+    text TEXT,
+    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+);
 -- Recent reads (schema 33): each page read in Import from page, with the result as it came back (zlib-compressed JSON),
 -- so it can be shown again without the internet. One row per page and compound (a re-read replaces it); the latest
 -- PAGE_READS_KEPT are kept. again: JSON {endpoint, body} to read it live once more (none for pasted text).
@@ -596,6 +615,9 @@ OTHER_COLUMNS = {"source_recipes": [("lookup", "TEXT"), ("previous", "TEXT"),  #
                  # metrics (schema 20): time of the reading, where it came from (manual / withings) and the id it has
                  # there, so a re-sync updates instead of duplicating (unique index idx_metrics_ext)
                  "metrics": [("recorded_at", "TEXT"), ("source", "TEXT"), ("ext_id", "TEXT")],
+                 # doses (schema 34): the route it was taken by, and how it went: feel 1-5, effects and side effects
+                 # noticed. site is where it went for that route (injection site, nostril, area, with food...).
+                 "doses": [("route", "TEXT"), ("feel", "INTEGER"), ("effects", "TEXT"), ("side_effects", "TEXT")],
                  # inventory (schema 21): pills per strip for pills packed in strips (order pack 10x10 = 10 strips of 10).
                  # When set, on_hand_count and used count strips and a dose on hand is strips × per_unit × strength.
                  # inventory.archived_at (schema 23): when it was archived (Settings › Inventory archive), like orders
@@ -626,6 +648,7 @@ TABLES = {
     "doses": {
         "taken_at": "datetime", "compound": "text", "amount": "real", "unit": "text",
         "site": "text", "protocol_id": "int", "inventory_id": "int", "notes": "text",
+        "route": "route", "feel": "int", "effects": "text", "side_effects": "text",
     },
     "compounds": {
         "name": "text", "aliases": "text", "category": "text", "route": "route", "other_routes": "routes", "route_overrides": "overrides", "pill": "pill", "images": "images",
@@ -650,6 +673,7 @@ TABLES = {
     "metrics": {"recorded_on": "date", "kind": "text", "value": "real", "unit": "text", "notes": "text",
                 "recorded_at": "datetime", "source": "text"},
     "sources": {"name": "text", "icon": "text", "description": "text", "link": "text", "notes": "text"},
+    "journal_notes": {"noted_at": "datetime", "kind": "text", "compound": "text", "rating": "int", "text": "text"},
     "future_buys": {"item": "text", "source": "text", "link": "text", "expires_on": "date",
                     "images": "images", "status": "text", "notes": "text"},
     "experiences": {
@@ -666,8 +690,11 @@ ORDER_BY = {
     "sources": "name COLLATE NOCASE", "recons": "made_on DESC, id DESC",
     "experiences": "reported_on DESC, id DESC",
     "future_buys": "status != 'open', expires_on IS NULL, expires_on, id DESC",
+    "journal_notes": "noted_at DESC, id DESC",
 }
 BUY_STATUSES = ("open", "bought", "passed")
+NOTE_KINDS = ("note", "mood", "energy", "sleep", "symptom", "side_effect")
+INJECTION_ROUTES = ("subq", "im")
 BUY_ITEM_MARKS = ("interested", "bought", "skip")
 MAX_BUY_ITEMS = 50
 
@@ -994,6 +1021,8 @@ class Store:
                 import_legacy_library(conn)
             if version < 32:
                 move_buy_prices(conn)
+            if version < 34:
+                fill_dose_routes(conn)
             if version < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             set_setting(conn, "app_version", APP_VERSION)
@@ -2320,7 +2349,7 @@ def generate_demo_data(conn, rng=None):
         kind = {"weekly": "weekly_days"}.get(freq, freq)
         cur = conn.execute(
             "INSERT INTO protocols(compound, inventory_id, dose_amount, dose_unit, frequency, interval_days, days_of_week, "
-            "times_per_day, time_of_day, start_date, end_date, active, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "times_per_day, time_of_day, start_date, end_date, active, notes, route) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'subq')",
             (name, inv_ids.get(name), dose, unit, kind, every if kind == "every_n_days" else 1,
              str(start.weekday()) if kind == "weekly_days" else None, 1, "08:00", start.isoformat(),
              end.isoformat() if end else None, int(active), "Sample protocol (demo data)"))
@@ -2329,9 +2358,9 @@ def generate_demo_data(conn, rng=None):
         while day <= stop:
             if rng.random() > 0.07:  # the odd missed dose
                 at = datetime.combine(day, datetime.min.time()) + timedelta(hours=7, minutes=rng.randint(30, 150))
-                conn.execute("INSERT INTO doses(taken_at, compound, amount, unit, site, protocol_id, inventory_id) "
-                             "VALUES (?,?,?,?,?,?,?)", (at.isoformat(timespec="minutes"), name, dose, unit,
-                                                        rng.choice(DEMO_SITES), pid, inv_ids.get(name)))
+                conn.execute("INSERT INTO doses(taken_at, compound, amount, unit, route, site, protocol_id, inventory_id) "
+                             "VALUES (?,?,?,?,'subq',?,?,?)", (at.isoformat(timespec="minutes"), name, dose, unit,
+                                                               rng.choice(DEMO_SITES), pid, inv_ids.get(name)))
             day += timedelta(days=every)
 
     weight = rng.uniform(185, 225)
@@ -2720,6 +2749,47 @@ def orders_from_buy(conn, buy_id, item_ids, order_date=None):
     conn.commit()
     status = conn.execute("SELECT status FROM future_buys WHERE id = ?", (buy_id,)).fetchone()[0]
     return {"orders": made, "new_compounds": created, "status": status}
+
+
+def check_dose(conn, values, row_id=None):
+    """A dose's feel is 1-5. A new dose without a route takes its protocol's, else its compound's (an injection site
+    alone means SubQ)."""
+    if values.get("feel") is not None:
+        values["feel"] = min(5, max(1, values["feel"]))
+    if row_id or values.get("route"):
+        return
+    route = None
+    if values.get("protocol_id"):
+        r = conn.execute("SELECT route FROM protocols WHERE id = ?", (values["protocol_id"],)).fetchone()
+        route = r["route"] if r else None
+    if not route and values.get("compound"):
+        cid = match_compound(compound_index(conn), values["compound"])
+        r = conn.execute("SELECT route FROM compounds WHERE id = ?", (cid,)).fetchone() if cid else None
+        route = r["route"] if r else None
+    if not route and values.get("site"):
+        route = "subq"
+    if route:
+        values["route"] = route
+
+
+def check_journal_note(values):
+    if "kind" in values:
+        values["kind"] = values["kind"] if values["kind"] in NOTE_KINDS else "note"
+    if values.get("rating") is not None:
+        values["rating"] = min(5, max(1, values["rating"]))
+
+
+def fill_dose_routes(conn):
+    """Schema 34: doses recorded before routes existed get one: their protocol's, else their compound's, else SubQ when
+    they have an injection site."""
+    conn.execute("UPDATE doses SET route = (SELECT p.route FROM protocols p WHERE p.id = doses.protocol_id) "
+                 "WHERE route IS NULL AND protocol_id IS NOT NULL")
+    index = compound_index(conn)
+    routes = {r["id"]: r["route"] for r in conn.execute("SELECT id, route FROM compounds WHERE route IS NOT NULL")}
+    for d in conn.execute("SELECT id, compound, site FROM doses WHERE route IS NULL").fetchall():
+        route = routes.get(match_compound(index, d["compound"])) or ("subq" if d["site"] else None)
+        if route:
+            conn.execute("UPDATE doses SET route = ? WHERE id = ?", (route, d["id"]))
 
 
 def clean_buy_items(value):
@@ -4330,12 +4400,6 @@ def summary(conn):
         "WHERE order_date >= ? GROUP BY 1", (months[0] + "-01",)).fetchall())
     spend_by_month = [{"month": m, "total": round(rows.get(m) or 0, 2)} for m in months]
 
-    site_counts = {}
-    for days in (30, 90, 365):
-        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="minutes")
-        site_counts[str(days)] = dict(conn.execute(
-            "SELECT site, COUNT(*) FROM doses WHERE site IS NOT NULL AND site != '' AND taken_at >= ? GROUP BY site",
-            (since,)).fetchall())
 
     metrics = {}
     since = (today - timedelta(days=180)).isoformat()
@@ -4393,8 +4457,8 @@ def summary(conn):
                 "WHERE on_hand_count IS NOT NULL AND on_hand_count <= 1 AND archived_at IS NULL "
                 "ORDER BY on_hand_count, item LIMIT 8")],
         },
-        "recent_doses": [dict(r) for r in conn.execute("SELECT * FROM doses ORDER BY taken_at DESC LIMIT 6")],
-        "site_counts": site_counts,
+        "recent_doses": [dict(r) for r in conn.execute("SELECT * FROM doses ORDER BY taken_at DESC LIMIT 8")],
+        "recent_notes": [dict(r) for r in conn.execute(f"SELECT * FROM journal_notes ORDER BY {ORDER_BY['journal_notes']} LIMIT 4")],
         "metrics": metrics,
     }
 
@@ -5808,6 +5872,14 @@ class Handler(BaseHTTPRequestHandler):
                 check_source(values)
             if table == "experiences":
                 check_experience(conn, values)
+            if table == "doses":
+                check_dose(conn, values, int(row_id) if row_id else None)
+            if table == "journal_notes":
+                check_journal_note(values)
+                if method == "POST" and not values.get("noted_at"):
+                    values["noted_at"] = datetime.now().isoformat(timespec="minutes")
+                if method == "POST" and not (values.get("text") or values.get("rating")):
+                    raise ValueError("Write something, or give it a rating")
             if table == "future_buys":
                 if method == "POST":
                     values.setdefault("item", None)

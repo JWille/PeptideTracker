@@ -54,6 +54,9 @@ const METRIC_GROUP = { weight: 'body', body_fat: 'body', muscle_mass: 'body', fa
   steps: 'activity', distance: 'activity', active_minutes: 'activity', active_calories: 'activity' };
 const metricLabel = k => (METRIC_KINDS.find(m => m[0] === k) || [0, k])[1];
 const UNITS = [['mg', 'mg'], ['mcg', 'mcg'], ['iu', 'IU'], ['ml', 'mL']];
+const FEEL = [['5', '5 · Great'], ['4', '4 · Good'], ['3', '3 · Okay'], ['2', '2 · Poor'], ['1', '1 · Bad']];
+const feelText = n => n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '';
+const NOTE_KINDS = [['note', 'Note'], ['mood', 'Mood'], ['energy', 'Energy'], ['sleep', 'Sleep'], ['symptom', 'Symptom'], ['side_effect', 'Side effect']];
 const ROUTES = [['subq', 'Subcutaneous (SubQ)'], ['im', 'Intramuscular (IM)'], ['iv', 'Intravenous (IV)'],
   ['oral', 'Oral'], ['sublingual', 'Sublingual'], ['nasal', 'Nasal'], ['topical', 'Topical'], ['transdermal', 'Transdermal'],
   ['inhaled', 'Inhaled'], ['ophthalmic', 'Eye drops'], ['rectal', 'Rectal'], ['other', 'Other']]
@@ -358,10 +361,16 @@ const SCHEMAS = {
     fields: [
       F('compound', 'Compound', 'text', { req: true, list: 'compounds' }), F('taken_at', 'When', 'datetime'),
       F('amount', 'Amount', 'number'), F('unit', 'Unit', 'select', { options: UNITS, blank: false }),
-      F('site', 'Injection site', 'select', { options: ALL_SITES }), F('protocol_id', 'Protocol', 'select', { options: protocolOptions }),
-      F('inventory_id', 'From inventory item', 'select', { options: inventoryOptions }), F('notes', 'Notes', 'textarea'),
+      F('route', 'Route', 'select', { options: ROUTES, hint: 'Filled from the protocol or compound; change it if you took it another way.' }),
+      F('site', 'Where', 'where'),
+      F('protocol_id', 'Protocol', 'select', { options: protocolOptions }),
+      F('inventory_id', 'From inventory item', 'select', { options: inventoryOptions }),
+      H('How it went'),
+      F('feel', 'How it went', 'select', { options: FEEL }),
+      F('effects', 'Effects noticed', 'textarea'), F('side_effects', 'Side effects', 'textarea'), F('notes', 'Notes', 'textarea'),
     ],
-    columns: [['taken_at', 'When', 'datetime'], ['compound', 'Compound'], ['amount', 'Amount', 'num'], ['unit', 'Unit'], ['site', 'Site'], ['notes', 'Notes']],
+    columns: [['taken_at', 'When', 'datetime'], ['compound', 'Compound'], ['amount', 'Amount', 'num'], ['unit', 'Unit'],
+      ['route', 'Route', null, r => r.route ? routeShort(r.route) : ''], ['site', 'Where'], ['feel', 'How it went', null, r => feelText(r.feel)], ['notes', 'Notes']],
   },
   metrics: {
     title: 'body metric', endpoint: 'metrics',
@@ -506,9 +515,22 @@ function bindBuyItems(form) {
     box.querySelector('[data-bi-add]').click();
   });
 }
+/* A dated journal entry that isn't a dose. */
+SCHEMAS.journal_notes = {
+  title: 'note', endpoint: 'journal_notes',
+  fields: [
+    F('noted_at', 'When', 'datetime'), F('kind', 'Kind', 'select', { options: NOTE_KINDS, blank: false }),
+    F('compound', 'About a compound (optional)', 'text', { list: 'compounds' }), F('rating', 'Rating (optional)', 'select', { options: FEEL }),
+    F('text', 'Note', 'textarea'),
+  ],
+  columns: [['noted_at', 'When', 'datetime'], ['kind', 'Kind', null, r => noteKindLabel(r.kind)], ['compound', 'Compound'],
+    ['rating', 'Rating', null, r => feelText(r.rating)], ['text', 'Note']],
+};
+const noteKindLabel = k => (NOTE_KINDS.find(([v]) => v === k) || NOTE_KINDS[0])[1];
 const DEFAULTS = {
   recons: () => ({ made_on: todayISO(), kind: 'injection', vial_unit: 'mg', dose_unit: 'mcg', syringe: 100, frequency: 'daily' }),
   doses: () => ({ taken_at: nowLocal(), unit: 'mg' }),
+  journal_notes: () => ({ noted_at: nowLocal(), kind: 'note' }),
   protocols: () => ({ active: 1, frequency: 'daily', times_per_day: 1, interval_days: 1, start_date: todayISO(), dose_unit: 'mg' }),
   metrics: () => ({ recorded_on: todayISO(), kind: 'weight' }),
   orders: () => ({ order_date: todayISO(), quantity: 1 }),
@@ -520,7 +542,7 @@ const DEFAULTS = {
 };
 
 /* ======================================================================= state & routing */
-const TABS = ['dashboard', 'inventory', 'orders', 'buys', 'sources', 'compounds', 'protocols', 'log', 'calculator', 'settings'];
+const TABS = ['dashboard', 'inventory', 'orders', 'buys', 'sources', 'compounds', 'protocols', 'journal', 'log', 'calculator', 'settings'];
 const state = {
   tab: 'dashboard', sub: null, configured: false, cache: {}, tables: {}, summary: null,
   levelsHours: store.get('levelsHours', 168), siteWindow: store.get('siteWindow', '30'),
@@ -683,6 +705,180 @@ function bodyMapHtml(counts) {
   return `<div class="bodymap">${figure(SITES.front, 'Front')}${figure(SITES.back, 'Back')}</div>`;
 }
 
+/* ======================================================================= journal
+   Doses (with route, where, how it went) and notes, day by day. The Dashboard's Dose diary shows the latest few. */
+const INJECTION_ROUTES = ['subq', 'im'];
+const SITE_NAMES = new Set(ALL_SITES.map(([n]) => n));
+const isInjection = d => SITE_NAMES.has(d.site) && (!d.route || INJECTION_ROUTES.includes(d.route));
+function siteCounts(doses, days) {
+  const since = Date.now() - Number(days) * 864e5, out = {};
+  for (const d of doses) if (isInjection(d) && parseLocal(d.taken_at).getTime() >= since) out[d.site] = (out[d.site] || 0) + 1;
+  return out;
+}
+function lastUsedSites(doses) {
+  const out = {};
+  for (const d of doses) if (isInjection(d) && (!out[d.site] || d.taken_at > out[d.site])) out[d.site] = d.taken_at;
+  return out;
+}
+const daysAgo = iso => {
+  const d = parseLocal(iso), t = new Date(); t.setHours(0, 0, 0, 0); d.setHours(0, 0, 0, 0);
+  const n = Math.round((t - d) / 864e5);
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`;
+};
+function dayLabel(day) {
+  const d = parseLocal(day), t = new Date(); t.setHours(0, 0, 0, 0);
+  const n = Math.round((t - d) / 864e5);
+  if (n === 0) return 'Today';
+  if (n === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', ...(d.getFullYear() !== t.getFullYear() ? { year: 'numeric' } : {}) });
+}
+const timeOf = iso => (iso || '').length > 10 ? parseLocal(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+function journalEntries(doses, notes) {
+  return [...doses.map(d => ({ at: d.taken_at, dose: d })), ...notes.map(n => ({ at: n.noted_at, note: n }))]
+    .filter(e => e.at).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+function journalItemHtml(e) {
+  const clip = (t, n = 220) => (t && t.length > n ? t.slice(0, n - 1) + '…' : t || '');
+  if (e.dose) {
+    const d = e.dose;
+    const meta = [d.route ? routeShort(d.route) : '', d.site, d.feel ? `<span class="jr-feel" title="How it went: ${d.feel} of 5">${feelText(d.feel)}</span>` : '']
+      .filter(Boolean);
+    return `<li class="jr-item" data-action="edit" data-table="doses" data-id="${d.id}" tabindex="0">
+      <span class="jr-time">${esc(timeOf(d.taken_at))}</span><div class="jr-body">
+      <div class="title">${esc(d.compound)} ${esc(fmtNum(d.amount))} ${esc(d.unit || '')}</div>
+      ${meta.length ? `<div class="muted small">${meta.map(m => m.startsWith('<span') ? m : esc(m)).join(' · ')}</div>` : ''}
+      ${d.effects ? `<div class="small">Effects: ${esc(clip(d.effects))}</div>` : ''}
+      ${d.side_effects ? `<div class="small jr-side-fx">Side effects: ${esc(clip(d.side_effects))}</div>` : ''}
+      ${d.notes ? `<div class="small muted">${esc(clip(d.notes))}</div>` : ''}</div></li>`;
+  }
+  const n = e.note;
+  return `<li class="jr-item jr-note" data-action="edit" data-table="journal_notes" data-id="${n.id}" tabindex="0">
+    <span class="jr-time">${esc(timeOf(n.noted_at))}</span><div class="jr-body">
+    <div class="title"><span class="badge">${esc(noteKindLabel(n.kind))}</span>${n.compound ? ` ${esc(n.compound)}` : ''}${n.rating ? ` <span class="jr-feel">${feelText(n.rating)}</span>` : ''}</div>
+    ${n.text ? `<div class="small">${esc(clip(n.text, 400))}</div>` : ''}</div></li>`;
+}
+function journalDaysHtml(entries) {
+  const days = new Map();
+  for (const e of entries) {
+    const k = e.at.slice(0, 10);
+    if (!days.has(k)) days.set(k, []);
+    days.get(k).push(e);
+  }
+  return [...days].map(([day, list]) => `<div class="jr-day"><div class="eyebrow">${esc(dayLabel(day))}</div>
+    <ul class="list jr-list">${list.map(journalItemHtml).join('')}</ul></div>`).join('');
+}
+function doseDiaryHtml(doses = [], notes = []) {
+  const entries = journalEntries(doses, notes).slice(0, 8);
+  if (!entries.length) return '<div class="empty">Nothing recorded yet. <strong>Record dose</strong> adds one; the Journal keeps notes too.</div>';
+  return `<div class="jr-diary">${journalDaysHtml(entries)}</div>`;
+}
+function rotationHtml(doses) {
+  const last = lastUsedSites(doses);
+  const order = ALL_SITES.map(([n]) => n).sort((a, b) => (last[a] || '').localeCompare(last[b] || ''));
+  return `<div class="small"><strong>Rest longest:</strong> ${order.slice(0, 3).map(n => `${esc(n)} <span class="muted">(${last[n] ? esc(daysAgo(last[n])) : 'never'})</span>`).join(', ')}</div>`;
+}
+async function journalView(view) {
+  await Promise.all([loadRows('doses'), loadRows('journal_notes'), loadRows('compounds')]);
+  const js = state.journal ||= { compound: '', route: '', days: 30 };
+  const doses = state.cache.doses, notes = state.cache.journal_notes;
+  const names = [...new Set([...doses.map(d => d.compound), ...notes.map(n => n.compound)].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const injections = doses.filter(isInjection);
+  view.innerHTML = `<div class="card-head"><h2 style="margin:0;font-size:17px">Journal</h2>
+      <span class="muted small">Your doses and notes, day by day. Click an entry to edit it.</span></div>
+    <div class="toolbar">
+      <select data-jr="compound" aria-label="Compound"><option value="">All compounds</option>${names.map(n => `<option ${n === js.compound ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <select data-jr="route" aria-label="Route"><option value="">All routes</option>${ROUTES.map(([v, l]) => `<option value="${v}" ${v === js.route ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <span class="spacer"></span><button class="btn" data-action="add" data-table="journal_notes">Add note</button>
+      <button class="btn primary" data-action="add" data-table="doses">Record dose</button></div>
+    <div class="jr-layout"><div id="jr-days"></div>
+      ${injections.length ? `<aside><section class="card"><div class="card-head"><h2>Injection sites</h2>${seg('site-window', [['30', '30 days'], ['90', '90 days'], ['365', '1 year']], state.siteWindow)}</div>
+        <div id="bodymap">${bodyMapHtml(siteCounts(doses, state.siteWindow))}</div>
+        <p class="muted small" style="text-align:center;margin:8px 0">Click a site to record a dose there. Darker means used more often.</p>
+        ${rotationHtml(doses)}</section></aside>` : ''}</div>`;
+  const draw = () => {
+    const key = s => String(s || '').toLowerCase();
+    let list = journalEntries(doses, notes);
+    if (js.compound) list = list.filter(e => key(e.dose?.compound ?? e.note.compound) === key(js.compound));
+    if (js.route) list = list.filter(e => e.dose && e.dose.route === js.route);
+    const since = new Date(); since.setDate(since.getDate() - js.days + 1);
+    const cut = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, '0')}-${String(since.getDate()).padStart(2, '0')}`;
+    const shown = list.filter(e => e.at.slice(0, 10) >= cut);
+    const older = list.length - shown.length;
+    $('#jr-days').innerHTML = (shown.length ? journalDaysHtml(shown)
+      : `<div class="empty">${list.length ? `Nothing in the last ${js.days} days.` : 'Nothing recorded yet. Record dose adds a dose; Add note keeps anything else: mood, sleep, energy, a symptom.'}</div>`)
+      + (older ? `<button type="button" class="btn sm" data-jr-more>Show older (${older} more)</button>` : '');
+  };
+  draw();
+  view.querySelectorAll('[data-jr]').forEach(sel => sel.addEventListener('change', () => { js[sel.dataset.jr] = sel.value; draw(); }));
+  view.addEventListener('click', e => { if (e.target.closest('[data-jr-more]')) { js.days += 30; draw(); } });
+}
+
+/* Record dose: the route decides what "Where" offers; the compound fills in the route, amount and unit. */
+const WHERE = {
+  nasal: ['Left nostril', 'Right nostril', 'Both nostrils'], ophthalmic: ['Left eye', 'Right eye', 'Both eyes'],
+  oral: ['With food', 'Fasted', 'Before bed'], sublingual: ['With food', 'Fasted', 'Before bed'],
+  topical: ['Face', 'Scalp', 'Neck', 'Arm L', 'Arm R', 'Abdomen', 'Back', 'Thigh L', 'Thigh R'],
+  transdermal: ['Arm L', 'Arm R', 'Abdomen', 'Back', 'Thigh L', 'Thigh R'], iv: ['Arm L', 'Arm R', 'Hand L', 'Hand R'],
+};
+async function bindDoseForm(form, id) {
+  const box = form.querySelector('[data-where]');
+  if (!box) return;
+  try { await loadRows('doses'); } catch { /* last-used hints are a convenience */ }
+  const hidden = box.querySelector('input[type=hidden]'), body = box.querySelector('[data-where-body]');
+  const route = form.elements.namedItem('route'), compound = form.elements.namedItem('compound');
+  const last = lastUsedSites(state.cache.doses || []);
+  let routeTouched = !!id || !!route.value;
+  const render = () => {
+    const r = route.value, cur = hidden.value;
+    if (!r || INJECTION_ROUTES.includes(r)) {
+      const counts = siteCounts(state.cache.doses || [], 90);
+      const map = bodyMapHtml(counts).replaceAll('data-action="site"', 'data-where-site');
+      const rest = ALL_SITES.map(([n]) => n).sort((a, b) => (last[a] || '').localeCompare(last[b] || ''))[0];
+      body.innerHTML = `<div class="where-map">${map}</div>
+        <div class="choice"><select data-where-select aria-label="Injection site"><option value="">${r ? 'Choose a site' : 'No site'}</option>${ALL_SITES.map(([n]) =>
+          `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+          <span class="muted small" data-where-last></span></div>
+        ${rest ? `<div class="small muted">Rested longest: <button type="button" class="linklike" data-where-pick="${esc(rest)}">${esc(rest)}</button> (${last[rest] ? esc(daysAgo(last[rest])) : 'never used'})</div>` : ''}`;
+      body.querySelectorAll('[data-where-site]').forEach(c => c.classList.toggle('picked', c.dataset.site === cur));
+      const lastBox = body.querySelector('[data-where-last]');
+      lastBox.textContent = cur ? (last[cur] ? `last used ${daysAgo(last[cur])}` : 'not used before') : '';
+      return;
+    }
+    const opts = WHERE[r] || [];
+    body.innerHTML = `${opts.length ? `<div class="choice" role="group" aria-label="Where">${opts.map(o =>
+        `<button type="button" class="btn sm" data-where-opt="${esc(o)}" aria-pressed="${String(o === cur)}">${esc(o)}</button>`).join('')}</div>` : ''}
+      <input type="text" data-where-text value="${esc(opts.includes(cur) ? '' : cur)}" placeholder="${opts.length ? 'Or describe it' : 'Where or how (optional)'}" aria-label="Where">`;
+  };
+  const set = v => { hidden.value = v; render(); };
+  body.addEventListener('click', e => {
+    const site = e.target.closest('[data-where-site]'), opt = e.target.closest('[data-where-opt]'), pick = e.target.closest('[data-where-pick]');
+    if (site) set(site.dataset.site === hidden.value ? '' : site.dataset.site);
+    else if (opt) set(opt.dataset.whereOpt === hidden.value ? '' : opt.dataset.whereOpt);
+    else if (pick) set(pick.dataset.wherePick);
+  });
+  body.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches('[data-where-text]')) e.preventDefault();  // doesn't save the form
+  });
+  body.addEventListener('change', e => { if (e.target.matches('[data-where-select]')) set(e.target.value); });
+  body.addEventListener('input', e => { if (e.target.matches('[data-where-text]')) { hidden.value = e.target.value.trim(); body.querySelectorAll('[data-where-opt]').forEach(b => b.setAttribute('aria-pressed', 'false')); } });
+  route.addEventListener('change', () => { routeTouched = true; render(); });
+  // a new dose: the compound's active protocol (or the compound) gives the route, and the protocol the amount and unit
+  compound.addEventListener('change', () => {
+    if (id) return;
+    const k = compound.value.trim().toLowerCase();
+    const p = (state.cache.protocols || []).find(x => x.active && String(x.compound || '').toLowerCase() === k);
+    const c = (state.cache.compounds || []).find(x => x.name.toLowerCase() === k || aliasList(x).some(a => a.toLowerCase() === k));
+    if (!routeTouched && (p?.route || c?.route)) { route.value = p?.route || c.route; render(); }
+    if (p && !form.elements.namedItem('amount').value && p.dose_amount != null) {
+      form.elements.namedItem('amount').value = p.dose_amount;
+      if (p.dose_unit) form.elements.namedItem('unit').value = p.dose_unit;
+      const pid = form.elements.namedItem('protocol_id');
+      if (pid && !pid.value) pid.value = String(p.id);
+    }
+  });
+  render();
+}
+
 /* ======================================================================= dashboard */
 const statCard = (label, value, sub, href) =>
   `<a class="card stat" href="${href}"><div class="eyebrow">${esc(label)}</div><div class="value">${esc(value)}</div><div class="sub">${esc(sub)}</div></a>`;
@@ -742,12 +938,6 @@ function metricsHtml(metrics) {
   }).join('');
 }
 
-function recentDosesHtml(rows) {
-  if (!rows.length) return '<div class="empty">No doses logged yet.</div>';
-  return `<ul class="list">${rows.map(d => `<li><div><div class="title">${esc(d.compound)} ${esc(fmtNum(d.amount))} ${esc(d.unit || '')}</div>
-    <div class="muted small">${esc(fmtDateTime(d.taken_at))}${d.site ? ' · ' + esc(d.site) : ''}</div></div>
-    <button class="btn sm" data-action="edit" data-table="doses" data-id="${d.id}">Edit</button></li>`).join('')}</ul>`;
-}
 
 async function loadLevels() {
   const box = $('#levels');
@@ -763,6 +953,7 @@ async function loadLevels() {
 }
 
 const VIEWS = {};
+VIEWS.journal = journalView;
 VIEWS.dashboard = async view => {
   const s = await api('GET', 'summary');
   state.summary = s;
@@ -772,9 +963,8 @@ VIEWS.dashboard = async view => {
     <section class="hero"><div class="eyebrow">${esc(today)}</div><h1>${greeting()}</h1>
       <p>${c.doses_7d} dose${c.doses_7d === 1 ? '' : 's'} logged in the last 7 days · ${c.compounds_in_stock} compound${c.compounds_in_stock === 1 ? '' : 's'} in stock</p></section>
     <section class="card"><div class="card-head"><h2>Today's schedule</h2><a class="btn sm" href="#protocols">Protocols</a></div>${scheduleHtml(s.schedule)}</section>
-    <section class="card"><div class="card-head"><h2>Injection sites</h2>${seg('site-window', [['30', '30 days'], ['90', '90 days'], ['365', '1 year']], state.siteWindow)}</div>
-      <div id="bodymap">${bodyMapHtml(s.site_counts[state.siteWindow] || {})}</div>
-      <p class="muted small" style="text-align:center;margin:8px 0 0">Click a site to log a dose there. Darker means used more often.</p></section>
+    <section class="card"><div class="card-head"><h2>Dose diary</h2><span class="choice"><a class="btn sm" href="#journal">Journal</a>
+      <button class="btn sm primary" data-action="add" data-table="doses">Record dose</button></span></div>${doseDiaryHtml(s.recent_doses, s.recent_notes)}</section>
     <section class="card"><div class="card-head"><h2>Active levels <span class="muted small">(estimate)</span></h2>
       ${seg('levels-hours', [['24', '24 hours'], ['168', '7 days'], ['720', '30 days']], state.levelsHours)}</div><div id="levels" class="muted">Loading…</div></section>
     <section class="card"><div class="card-head"><h2>Body metrics</h2><button class="btn sm" data-action="add" data-table="metrics">Add</button></div>${metricsHtml(s.metrics)}</section>
@@ -790,7 +980,6 @@ VIEWS.dashboard = async view => {
       ${barChart(s.spend.by_month.map(m => ({ label: monthLabel(m.month), value: m.total })))}
       ${c.orders_unknown_price ? `<p class="muted small">${c.orders_unknown_price} order${c.orders_unknown_price === 1 ? ' has' : 's have'} no price and ${c.orders_unknown_price === 1 ? "isn't" : "aren't"} counted.</p>` : ''}</section>
     <section class="card"><div class="card-head"><h2>Top sources by spend</h2></div>${sourcesHtml(s.spend.by_source)}</section>
-    <section class="card"><div class="card-head"><h2>Recent doses</h2><a class="btn sm" href="#log">Log</a></div>${recentDosesHtml(s.recent_doses)}</section>
   </div></div>`;
   loadLevels();
 };
@@ -3088,6 +3277,8 @@ function fieldHtml(f, v) {
     <div class="choice"><button type="button" class="btn sm" data-bi-add>Add item</button>
       <span class="small muted">Price is for one pack; Qty multiplies it. Pack is vials per box (10), or strips × pills (10x10).</span></div></div>`;
   }
+  if (f.type === 'where') return `<div class="field wide where-field" data-where><span class="small muted">${esc(f.label)}</span>
+    <input type="hidden" name="${f.k}" value="${esc(v ?? '')}"><div data-where-body></div></div>`;
   if (f.type === 'routetabs') return `<div class="route-tabs wide" data-route-tabs hidden></div>`;
   if (f.type === 'overrides') return `<input type="hidden" name="${f.k}" value="${esc(typeof v === 'string' ? v : v ? JSON.stringify(v) : '')}">`;
   if (f.type === 'categories') {
@@ -3439,6 +3630,7 @@ async function openForm(table, id, preset = {}) {
   if (table === 'experiences') bindExperienceFill(form);
   if (table === 'recons') bindReconForm(form);
   if (table === 'future_buys') { bindImageEditor(form); bindBuyItems(form); }
+  if (table === 'doses') await bindDoseForm(form, id);
   dlg.onclose = () => { dlg.onclose = null; if (attChanged) afterChange(); };
   form.querySelectorAll('.icon-field').forEach(bindIconField);
   form.querySelectorAll('select[data-new-source]').forEach(sel => bindNewSource(form, sel));
@@ -4045,11 +4237,11 @@ const linkify = v => esc(v).replace(/https?:\/\/(?:(?!https?:\/\/)[^\s<>"'])+/gi
 const ACTIONS = {
   add: d => openForm(d.table, null),
   edit: d => openForm(d.table, d.id),
-  site: d => openForm('doses', null, { site: d.site }),
+  site: d => openForm('doses', null, { site: d.site, route: 'subq' }),
   'log-protocol': async d => {
     const p = (await loadRows('protocols')).find(r => String(r.id) === d.id);
     if (!p) return;
-    openForm('doses', null, { compound: p.compound, amount: p.dose_amount, unit: p.dose_unit || 'mg', protocol_id: p.id, inventory_id: p.inventory_id });
+    openForm('doses', null, { compound: p.compound, amount: p.dose_amount, unit: p.dose_unit || 'mg', protocol_id: p.id, inventory_id: p.inventory_id, route: p.route || '' });
   },
   'view-compound': d => { location.hash = `compounds/${d.id}`; },
   'merge-compound': d => openMerge(d.id),
@@ -4125,7 +4317,7 @@ function onSeg(name, value, btn) {
   btn.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
   if (name === 'site-window') {
     state.siteWindow = value; store.set('siteWindow', value);
-    $('#bodymap').innerHTML = bodyMapHtml(state.summary?.site_counts?.[value] || {});
+    $('#bodymap').innerHTML = bodyMapHtml(siteCounts(state.cache.doses || [], value));
   } else if (name === 'levels-hours') {
     state.levelsHours = +value; store.set('levelsHours', +value); loadLevels();
   } else if (name.startsWith('filter:')) {

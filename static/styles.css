@@ -879,3 +879,24 @@ button.buy-art:hover img, button.buy-art:focus-visible img { opacity: .9; }
 .recipe-menu-body .spacer { flex: 1; }
 
 .nowrap { white-space: nowrap; }
+
+
+/* Journal: entries by day; the injection-site map beside them */
+.jr-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+.jr-layout > #jr-days:only-child { grid-column: 1 / -1; }
+@media (max-width: 900px) { .jr-layout { grid-template-columns: 1fr; } }
+.jr-day { margin-bottom: 16px; }
+.jr-day .eyebrow { margin-bottom: 4px; }
+.jr-list .jr-item { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: start; cursor: pointer; }
+.jr-list .jr-item:hover, .jr-list .jr-item:focus-visible { background: var(--surface-2); }
+.jr-time { color: var(--muted); font-size: 12.5px; padding-top: 2px; white-space: nowrap; }
+.jr-body { display: grid; gap: 2px; min-width: 0; }
+.jr-feel { color: var(--warn); letter-spacing: 1px; }
+.jr-side-fx { color: var(--danger); }
+#jr-days > .jr-day, #jr-days > .empty { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; }
+.jr-diary .jr-day { margin-bottom: 8px; }
+/* the dose form's site picker */
+.where-field { display: grid; gap: 8px; }
+.where-map .bodymap { max-width: 320px; }
+.where-map circle.site.picked { fill-opacity: 1; stroke: var(--text); stroke-width: 2.5; }
+.toolbar select { width: auto; max-width: 260px; }
