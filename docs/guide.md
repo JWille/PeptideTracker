@@ -74,7 +74,7 @@ demo.bat                                 # or: python app.py --demo
 - Attachments uploaded during a demo go to the temporary folder, not your `attachments` folder.
 - A banner at the top of every page says demo mode is on.
 
-## Importing your spreadsheet exports
+## Importing spreadsheet exports
 
 Settings → *Import spreadsheet (CSV)*, or from the command line:
 
