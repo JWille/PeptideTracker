@@ -1,0 +1,16 @@
+#!/bin/sh
+# 1. Blocks a commit that would add private information.
+# 2. Runs the unit tests (a few seconds) when code, starter data or tests are staged.
+# Enable once per clone:  git config core.hooksPath .githooks
+PY=python; command -v python >/dev/null 2>&1 || PY=py
+ROOT="$(git rev-parse --show-toplevel)"
+"$PY" "$ROOT/tools/privacy_check.py" || exit 1
+if git diff --cached --name-only | grep -qE '^(app\.py|static/|library/|tests/|tools/)'; then
+  OUT="$(cd "$ROOT" && "$PY" -m unittest -q 2>&1)"
+  if [ $? -ne 0 ]; then
+    echo "$OUT" | tail -n 40
+    echo "Unit tests failed. Run 'python -m unittest' for details."
+    exit 1
+  fi
+  echo "unit tests: OK"
+fi

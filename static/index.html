@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Peptide Tracker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='11' y='3' width='10' height='26' rx='3' fill='%230f766e'/%3E%3Crect x='11' y='15' width='10' height='14' rx='3' fill='%2314b8a6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="11" y="3" width="10" height="26" rx="3" class="vial"/><rect x="11" y="15" width="10" height="14" rx="3" class="fill"/></svg>
+      <span>Peptide Tracker</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="dashboard">Dashboard</button>
+      <button role="tab" data-tab="inventory">Inventory</button>
+      <button role="tab" data-tab="orders">Orders</button>
+      <button role="tab" data-tab="buys">Future Buys</button>
+      <button role="tab" data-tab="sources">Sources</button>
+      <button role="tab" data-tab="compounds">Compounds</button>
+      <button role="tab" data-tab="protocols">Protocols</button>
+      <button role="tab" data-tab="log">Log</button>
+      <button role="tab" data-tab="calculator">Calculator</button>
+      <button role="tab" data-tab="settings">Settings</button>
+    </nav>
+    <div class="top-actions">
+      <button class="icon-btn" id="quick-dose" title="Log a dose" aria-label="Log a dose">＋</button>
+      <button class="icon-btn" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">◐</button>
+    </div>
+  </header>
+  <div id="demo-banner" role="status" hidden></div>
+  <div id="notice" role="status" hidden></div>
+  <main id="view" tabindex="-1"></main>
+  <dialog id="modal"><form method="dialog" id="modal-form"></form></dialog>
+<dialog id="modal2" class="wide"><form method="dialog" id="modal2-form"></form></dialog>
+<dialog id="img-viewer" class="img-viewer" aria-label="Picture"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

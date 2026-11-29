@@ -1,0 +1,35 @@
+__pycache__/
+*.pyc
+# Your data stays out of the repo
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.csv
+
+# Uploaded compound attachments stay on this computer
+attachments/
+
+# Half-written library file
+*.tmp
+
+# Private, local only: API keys, handoff notes and script, resume script, private search terms, planning
+.secrets/
+# Our working routine (instructions for the AI assistant): private, never committed
+CLAUDE.md
+CLAUDE.local.md
+.env
+.env.*
+
+# Compounds live in each database; this file is the pre-1.51 mirror and must not be committed
+library/compounds.json
+# Uploaded compound pictures
+/images/
+
+# A starter batch under review (python app.py --demo --seed library/seed-review.json)
+library/seed-review.json
+
+# Test tooling output
+node_modules/
+test-results/
+playwright-report/

@@ -1,0 +1,13 @@
+{
+  "name": "peptide-tracker-tests",
+  "private": true,
+  "description": "Test tooling for Peptide Tracker. The app itself needs only Python; this is for the browser tests.",
+  "scripts": {
+    "test": "python -m unittest && playwright test",
+    "test:unit": "python -m unittest",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
